@@ -624,6 +624,7 @@ function genKit(types,fills){
 
 // ================= FlowGen Structures v2 (r2) =================
 function genV2(types,fills){
+  for(const k of Object.keys(GEO)) if(k.startsWith('road_')){ GEO[k].dispose(); delete GEO[k]; delete WIRE[k]; delete EDGE[k]; }
   const items=[], solids=[];
   const U=P.module, LH=U*1.25;
   const pal=[P.f1,P.f2,P.f3,P.f4,P.f5,P.f6].map(c=>new THREE.Color(c||'#ffffff'));
@@ -728,15 +729,28 @@ function genV2(types,fills){
     const nR= rnd()<0.85? (rnd()<0.5?1:2) : 0; const ramps=[]; for(let r=0;r<nR;r++){ const c=tot*(r===0? R(0.2,0.45) : R(0.55,0.8)); const dy=LH*(rnd()<0.5?-1:1)*(1+Math.floor(rnd()*2)); ramps.push({c,len:Math.abs(dy)*R(3,5),dy}); }
     const yAt=s=>{ let yy=y0; for(const r of ramps){ const t=Math.max(0,Math.min(1,(s-(r.c-r.len/2))/r.len)); yy+=r.dy*(t*t*(3-2*t)); } return yy; };
     // resample: dense in ramps/bends, coarse on straights
-    const sp=[]; let s=0; while(s<tot){ sp.push(s); const inRamp=ramps.some(r=>Math.abs(s-r.c)<r.len*0.6); s+= inRamp? U*0.6 : U*1.0; } sp.push(tot);
+    const sp=[]; let s=0; while(s<tot){ sp.push(s); s+=U*0.25; } sp.push(tot);
     const at=s=>{ let i=1; while(i<cum.length-1 && cum[i]<s) i++; const t=(s-cum[i-1])/Math.max(1e-6,cum[i]-cum[i-1]); const p=cp[i-1].clone().lerp(cp[i],t); p.y=yAt(s); return p; };
     const path=sp.map(at);
     const gid=gidN++, gidE=gidN++, gidT=gidN++; const deckCol=COL.struct, edgeCol=pick(COL.accent); const trellis=rnd()<0.35; const tst=latticeStyle(); tst.bay=U*R(0.7,1.1);
-    for(let i=0;i<path.length-1;i++){ const a=path[i], b=path[i+1]; const d=b.clone().sub(a).normalize(); const n2=V(-d.z,0,d.x).normalize();
-      const it1=rotItem('road',a.clone().addScaledVector(d,-U*0.04).add(V(0,-T/2,0)),b.clone().addScaledVector(d,U*0.04).add(V(0,-T/2,0)),W,deckCol,T); it1.gid=gid;
-      for(const sgn of [-1,1]){ const it2=rotItem('road',a.clone().addScaledVector(n2,sgn*W*0.42).add(V(0,-T*1.3,0)).addScaledVector(d,-U*0.04),b.clone().addScaledVector(n2,sgn*W*0.42).add(V(0,-T*1.3,0)).addScaledVector(d,U*0.04),U*0.12,edgeCol,U*0.24); it2.gid=gidE; }
-      if(trellis){ const dep=U*0.9; for(const sgn of [-1,1]){ const A=a.clone().addScaledVector(n2,sgn*W*0.4).add(V(0,-T,0)), Bp=b.clone().addScaledVector(n2,sgn*W*0.4).add(V(0,-T,0)); lrod(A.clone().add(V(0,-dep,0)),Bp.clone().add(V(0,-dep,0)),tst.member*1.3,tst.col).gid=gidT; lrod(A,A.clone().add(V(0,-dep,0)),tst.member,tst.col).gid=gidT; lrod((i%2?A:A.clone().add(V(0,-dep,0))),(i%2?Bp.clone().add(V(0,-dep,0)):Bp),tst.member*0.85,tst.col).gid=gidT; } }
-    }
+    // one swept mesh for the deck + one for both rails (continuous surface, no segment seams)
+    const frames=path.map((p,i)=>{ const a=path[Math.max(0,i-1)], b=path[Math.min(path.length-1,i+1)]; const d=b.clone().sub(a); d.y=0; d.normalize(); return {p,n:V(-d.z,0,d.x).normalize()}; });
+    const sweep=(sec)=>{ const pos=[]; const ring=f=>sec.map(([x,y])=>f.p.clone().addScaledVector(f.n,x).add(V(0,y,0)));
+      const tri=(a,b,c)=>pos.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z);
+      let prev=ring(frames[0]); { const r=prev; for(let k=1;k<r.length-1;k++) tri(r[0],r[k+1],r[k]); }
+      for(let i=1;i<frames.length;i++){ const cur=ring(frames[i]); for(let k=0;k<sec.length;k++){ const k2=(k+1)%sec.length; tri(prev[k],prev[k2],cur[k2]); tri(prev[k],cur[k2],cur[k]); } prev=cur; }
+      { const r=prev; for(let k=1;k<r.length-1;k++) tri(r[0],r[k],r[k+1]); }
+      const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); return g; };
+    const rect=(cx,cy,w,h)=>[[cx-w/2,cy],[cx+w/2,cy],[cx+w/2,cy-h],[cx-w/2,cy-h]];
+    const addSwept=(key,g,col,gidv)=>{ GEO[key]=g; WIRE[key]=new THREE.BufferGeometry(); WIRE[key].setAttribute('position',new THREE.Float32BufferAttribute([],3)); EDGE[key]=WIRE[key];
+      g.computeBoundingBox(); const bb=g.boundingBox; items.push({t:key,m:new THREE.Matrix4(),center:bb.getCenter(new THREE.Vector3()),dims:[1,1,1],axis:1,c:col,ghost:false,brace:true,gid:gidv,min:[bb.min.x,bb.min.y,bb.min.z],max:[bb.max.x,bb.max.y,bb.max.z]}); };
+    addSwept('road_d'+gid, sweep(rect(0,0,W,T)), deckCol, gid);
+    const rl=sweep(rect(-W*0.42,-T,U*0.12,U*0.24)), rr=sweep(rect(W*0.42,-T,U*0.12,U*0.24));
+    const merged=new THREE.BufferGeometry(); merged.setAttribute('position',new THREE.Float32BufferAttribute([...rl.getAttribute('position').array,...rr.getAttribute('position').array],3));
+    addSwept('road_e'+gid, merged, edgeCol, gidE);
+    if(trellis){ const dep=U*0.9; const step=Math.max(1,Math.round(tst.bay/(U*0.25)));
+      for(const sgn of [-1,1]){ const top=[],bot=[]; for(let i=0;i<frames.length;i+=step){ const f=frames[i]; const A=f.p.clone().addScaledVector(f.n,sgn*W*0.4).add(V(0,-T,0)); top.push(A); bot.push(A.clone().add(V(0,-dep,0))); }
+        for(let i=0;i<top.length;i++){ lrod(top[i],bot[i],tst.member,tst.col).gid=gidT; if(i<top.length-1){ lrod(bot[i],bot[i+1],tst.member*1.3,tst.col).gid=gidT; lrod(i%2?top[i]:bot[i], i%2?bot[i+1]:top[i+1], tst.member*0.85,tst.col).gid=gidT; } } } }
     megas.push({ang,dir,nrm,y:y0,W,cp:path}); }
   for(const o of S) for(const m of megas){ let best=null,bd=1e9; for(const p of m.cp){ const dd=Math.hypot(p.x-o.x,p.z-o.z); if(dd<bd){bd=dd;best=p;} } if(bd<o.r+m.W*1.2 && rnd()<0.8){ o.yb=Math.round(best.y/LH)*LH; o.onMega=true; break; } }
   // ---- 3. footprint → structure (planned blocks so every slab is supported from below) ----
@@ -954,7 +968,7 @@ function build(){
       const eg=new THREE.InstancedBufferGeometry(); eg.setAttribute('position',EDGE[t].getAttribute('position'));
       eg.setAttribute('instanceMatrix',new THREE.InstancedBufferAttribute(im.slice(),16)); eg.instanceCount=arr.length;
       const E=new THREE.LineSegments(eg,wireMat); E.frustumCulled=false; E.visible=false; scene.add(E); ghostLines.push(E); ghostLines.push(L);
-    } else if((t==='latt' && P.latticeLight) || t==='road'){ scene.remove(L); } else wires.push(L);
+    } else if((t==='latt' && P.latticeLight) || t.startsWith('road')){ scene.remove(L); } else wires.push(L);
   } }
   const cp=[]; for(let i=0;i<P.construction;i++){
     let a,b;
