@@ -27,7 +27,7 @@ const P = {
   sizeRange: 8,       // max/min ratio
   spread: 1.0,
   cubes: true, planes: true, cylinders: true, discs: true, spheres: true, rods: true, rings: false,
-  palette: 'Pink / Purple (refs)',
+  palette: 'Pink / Purple (refs)', latticeLight: false,
   ghosts: 0.06,
   avoid: true,
   construction: 25, constOcclude: false, outline: false, outlineWidth: 6, outlineColor: '#2b2d4e',
@@ -99,6 +99,8 @@ const defs={
   discs: prism(14,0.75,0.12),
   spheres: wireOf(new THREE.IcosahedronGeometry(0.6,1)),
   rods: prism(6,0.06,6),
+  latt: prism(6,0.06,6),
+  road: boxGeo(1,1,1),
   rings: wireOf(new THREE.TorusGeometry(0.6,0.12,6,20)),
 };
 const EDGE={};
@@ -155,7 +157,7 @@ let meshes=[], wires=[], ghostLines=[], constLines=[];
 function clearScene(){ for(const m of [...meshes,...wires,...ghostLines,...constLines]){ scene.remove(m); m.dispose&&m.dispose(); } meshes=[]; wires=[]; ghostLines=[]; constLines=[]; }
 
 // ---------- Structures layout: anchors + attached elements, axis-aligned, no small-object intersections ----------
-const BASEHALF={cubes:[0.5,0.5,0.5],planes:[0.7,0.5,0.02],cylinders:[0.5,0.6,0.5],discs:[0.75,0.06,0.75],spheres:[0.6,0.6,0.6],rods:[0.06,3,0.06],rings:[0.72,0.72,0.12]};
+const BASEHALF={road:[0.5,0.5,0.5],latt:[0.06,3,0.06],cubes:[0.5,0.5,0.5],planes:[0.7,0.5,0.02],cylinders:[0.5,0.6,0.5],discs:[0.75,0.06,0.75],spheres:[0.6,0.6,0.6],rods:[0.06,3,0.06],rings:[0.72,0.72,0.12]};
 function makeItem(t,center,dims,axis,fills,color){ // dims = local [w,h,d] (h along 'axis'); returns item + world AABB
   const bh=BASEHALF[t]; let sc;
   if(t==='rings') sc=new THREE.Vector3(dims[0]/(2*bh[0]), dims[2]/(2*bh[1]), dims[1]/(2*bh[2]));
@@ -635,43 +637,56 @@ function genV2(types,fills){
   function cyl(cx,y0,cz,r,y1,col,o){ return put('cylinders',V(cx,(y0+y1)/2,cz),[r*2,y1-y0,r*2],1,col,o); }
   function rot(t,a,b,w,col,thk){ const d=b.clone().sub(a); const len=d.length(); if(len<1e-4) return; const up=d.clone().normalize(); let side=new THREE.Vector3().crossVectors(up,V(0,1,0)); if(side.lengthSq()<1e-6) side.set(1,0,0); side.normalize(); const nrm=new THREE.Vector3().crossVectors(side,up).normalize();
     const bh=BASEHALF[t]; const mid=a.clone().add(b).multiplyScalar(0.5); const tk=thk??w; const m=new THREE.Matrix4().makeBasis(side.clone().multiplyScalar(w/(2*bh[0])),up.clone().multiplyScalar(len/(2*bh[1])),nrm.clone().multiplyScalar(tk/(2*bh[2]))); m.setPosition(mid);
-    items.push({t,m,center:mid,dims:[w,len,tk],axis:1,c:col,ghost:false,brace:true,min:[Math.min(a.x,b.x)-w,Math.min(a.y,b.y)-w,Math.min(a.z,b.z)-w],max:[Math.max(a.x,b.x)+w,Math.max(a.y,b.y)+w,Math.max(a.z,b.z)+w]}); }
+    const it={t,m,center:mid,dims:[w,len,tk],axis:1,c:col,ghost:false,brace:true,min:[Math.min(a.x,b.x)-w,Math.min(a.y,b.y)-w,Math.min(a.z,b.z)-w],max:[Math.max(a.x,b.x)+w,Math.max(a.y,b.y)+w,Math.max(a.z,b.z)+w]}; items.push(it); return it; }
+  const rotItem=rot; const EPS=U*0.004;
   const snap=v=>Math.round(v/(U/2))*(U/2);
   // ---- lattice panel: rectangle in a vertical plane from p0 (bottom-left) along dir u (horizontal unit) with width w, height h ----
   const PATTERNS=['x','warren','diamond','grid','k','single'];
+  const lrod=(a,b,w,c)=>{ const it=rot('rods',a,b,w,c); if(it) it.t='latt'; return it; };
   function latticePanel(p0,u,w,h,sty){ const nb=Math.max(1,Math.round(w/sty.bay)), nv=Math.max(1,Math.round(h/sty.bay*(sty.pattern==='diamond'?1:0.8))); const bw=w/nb, bh=h/nv; const m=sty.member, col=sty.col;
     const P2=(i,j)=>p0.clone().addScaledVector(u,i*bw).add(V(0,j*bh,0));
-    for(let i=0;i<=nb;i++) rot('rods',P2(i,0),P2(i,nv),m*1.3,col);
-    rot('rods',P2(0,0),P2(nb,0),m*1.2,col); rot('rods',P2(0,nv),P2(nb,nv),m*1.2,col);
+    for(let i=0;i<=nb;i++) lrod(P2(i,0),P2(i,nv),m*1.3,col);
+    lrod(P2(0,0),P2(nb,0),m*1.2,col); lrod(P2(0,nv),P2(nb,nv),m*1.2,col);
     for(let i=0;i<nb;i++) for(let j=0;j<nv;j++){
-      if(sty.pattern==='grid'||sty.pattern==='k'||sty.pattern==='single') if(j>0) rot('rods',P2(i,j),P2(i+1,j),m,col);
-      if(sty.pattern==='x'){ rot('rods',P2(i,j),P2(i+1,j+1),m*0.85,col); rot('rods',P2(i+1,j),P2(i,j+1),m*0.85,col); }
-      else if(sty.pattern==='warren'){ if((i+j)%2===0) rot('rods',P2(i,j),P2(i+1,j+1),m*0.85,col); else rot('rods',P2(i+1,j),P2(i,j+1),m*0.85,col); }
-      else if(sty.pattern==='diamond'){ const c=p0.clone().addScaledVector(u,(i+0.5)*bw).add(V(0,(j+0.5)*bh,0)); for(const [a,b] of [[P2(i,j),P2(i+1,j)],[P2(i+1,j),P2(i+1,j+1)]]){} rot('rods',P2(i,j).lerp(P2(i+1,j),0.5),P2(i,j+1).lerp(P2(i+1,j+1),0.5),m*0.6,col); rot('rods',P2(i,j).lerp(P2(i,j+1),0.5),P2(i+1,j).lerp(P2(i+1,j+1),0.5),m*0.6,col); rot('rods',P2(i,j).lerp(P2(i+1,j),0.5),P2(i,j).lerp(P2(i,j+1),0.5),m*0.8,col); rot('rods',P2(i,j).lerp(P2(i+1,j),0.5),P2(i+1,j).lerp(P2(i+1,j+1),0.5),m*0.8,col); rot('rods',P2(i,j+1).lerp(P2(i+1,j+1),0.5),P2(i,j).lerp(P2(i,j+1),0.5),m*0.8,col); rot('rods',P2(i,j+1).lerp(P2(i+1,j+1),0.5),P2(i+1,j).lerp(P2(i+1,j+1),0.5),m*0.8,col); }
-      else if(sty.pattern==='k'){ const mid=P2(i+1,j).lerp(P2(i+1,j+1),0.5); rot('rods',P2(i,j),mid,m*0.8,col); rot('rods',P2(i,j+1),mid,m*0.8,col); }
-      else if(sty.pattern==='single'){ if(i%2===0) rot('rods',P2(i,j),P2(i+1,j+1),m*0.85,col); }
+      if(sty.pattern==='grid'||sty.pattern==='k'||sty.pattern==='single') if(j>0) lrod(P2(i,j),P2(i+1,j),m,col);
+      if(sty.pattern==='x'){ lrod(P2(i,j),P2(i+1,j+1),m*0.85,col); lrod(P2(i+1,j),P2(i,j+1),m*0.85,col); }
+      else if(sty.pattern==='warren'){ if((i+j)%2===0) lrod(P2(i,j),P2(i+1,j+1),m*0.85,col); else lrod(P2(i+1,j),P2(i,j+1),m*0.85,col); }
+      else if(sty.pattern==='diamond'){ const c=p0.clone().addScaledVector(u,(i+0.5)*bw).add(V(0,(j+0.5)*bh,0)); for(const [a,b] of [[P2(i,j),P2(i+1,j)],[P2(i+1,j),P2(i+1,j+1)]]){} lrod(P2(i,j).lerp(P2(i+1,j),0.5),P2(i,j+1).lerp(P2(i+1,j+1),0.5),m*0.6,col); lrod(P2(i,j).lerp(P2(i,j+1),0.5),P2(i+1,j).lerp(P2(i+1,j+1),0.5),m*0.6,col); lrod(P2(i,j).lerp(P2(i+1,j),0.5),P2(i,j).lerp(P2(i,j+1),0.5),m*0.8,col); lrod(P2(i,j).lerp(P2(i+1,j),0.5),P2(i+1,j).lerp(P2(i+1,j+1),0.5),m*0.8,col); lrod(P2(i,j+1).lerp(P2(i+1,j+1),0.5),P2(i,j).lerp(P2(i,j+1),0.5),m*0.8,col); lrod(P2(i,j+1).lerp(P2(i+1,j+1),0.5),P2(i+1,j).lerp(P2(i+1,j+1),0.5),m*0.8,col); }
+      else if(sty.pattern==='k'){ const mid=P2(i+1,j).lerp(P2(i+1,j+1),0.5); lrod(P2(i,j),mid,m*0.8,col); lrod(P2(i,j+1),mid,m*0.8,col); }
+      else if(sty.pattern==='single'){ if(i%2===0) lrod(P2(i,j),P2(i+1,j+1),m*0.85,col); }
     } }
   function latticeStyle(){ return {pattern:pick(PATTERNS), bay:U*R(0.45,1.5), member:U*R(0.045,0.1), col: rnd()<0.55? pick(COL.accent) : rnd()<0.75? pick(COL.solidA) : rnd()<0.6? COL.struct : COL.line}; }
   function latticeBox(rc,y0,y1,sty,off=0){ const x0=rc.x0-off,x1=rc.x1+off,z0=rc.z0-off,z1=rc.z1+off; const h=y1-y0;
     latticePanel(V(x0,y0,z0),V(1,0,0),x1-x0,h,sty); latticePanel(V(x0,y0,z1),V(1,0,0),x1-x0,h,sty); latticePanel(V(x0,y0,z0),V(0,0,1),z1-z0,h,sty); latticePanel(V(x1,y0,z0),V(0,0,1),z1-z0,h,sty); }
   function latticeCyl(cx,cz,r,y0,y1,sty){ const n=Math.max(8,Math.round(2*Math.PI*r/sty.bay)); const nv=Math.max(1,Math.round((y1-y0)/sty.bay)); const m=sty.member, col=sty.col;
     const P3=(k,j)=>{ const a=k/n*Math.PI*2; return V(cx+Math.cos(a)*r,y0+(y1-y0)*j/nv,cz+Math.sin(a)*r); };
-    for(let k=0;k<n;k++){ rot('rods',P3(k,0),P3(k,nv),m*1.2,col); for(let j=0;j<=nv;j++){ if(j===0||j===nv||sty.pattern==='grid'||sty.pattern==='k') rot('rods',P3(k,j),P3(k+1,j),m,col); if(j<nv){ if(sty.pattern==='x'||sty.pattern==='diamond'){ rot('rods',P3(k,j),P3(k+1,j+1),m*0.8,col); rot('rods',P3(k+1,j),P3(k,j+1),m*0.8,col); } else if(sty.pattern==='warren'||sty.pattern==='single'){ if((k+j)%2===0 || sty.pattern==='single') rot('rods',P3(k,j),P3(k+1,j+1),m*0.8,col); } } } } }
+    for(let k=0;k<n;k++){ lrod(P3(k,0),P3(k,nv),m*1.2,col); for(let j=0;j<=nv;j++){ if(j===0||j===nv||sty.pattern==='grid'||sty.pattern==='k') lrod(P3(k,j),P3(k+1,j),m,col); if(j<nv){ if(sty.pattern==='x'||sty.pattern==='diamond'){ lrod(P3(k,j),P3(k+1,j+1),m*0.8,col); lrod(P3(k+1,j),P3(k,j+1),m*0.8,col); } else if(sty.pattern==='warren'||sty.pattern==='single'){ if((k+j)%2===0 || sty.pattern==='single') lrod(P3(k,j),P3(k+1,j+1),m*0.8,col); } } } } }
   function truss(a,b,w,sty){ const d=b.clone().sub(a); const len=d.length(); const dir=d.clone().normalize(); let s=new THREE.Vector3().crossVectors(dir,V(0,1,0)); if(s.lengthSq()<1e-6) s.set(1,0,0); s.normalize();
     const st=sty||latticeStyle(); st.bay=Math.max(st.bay,w*0.8);
     latticePanel(a.clone().addScaledVector(s,-w/2),dir,len,w,st); latticePanel(a.clone().addScaledVector(s,w/2),dir,len,w,st);
     const n=Math.max(2,Math.round(len/st.bay)); for(let i=0;i<=n;i++){ const p=a.clone().addScaledVector(dir,len*i/n); rot('rods',p.clone().addScaledVector(s,-w/2),p.clone().addScaledVector(s,w/2),st.member,st.col); rot('rods',p.clone().addScaledVector(s,-w/2).add(V(0,w,0)),p.clone().addScaledVector(s,w/2).add(V(0,w,0)),st.member,st.col); } }
-  // ---- medium-volume fill for a floor rect ----
-  function fillFloor(rc,y,h,dense){ const W=rc.x1-rc.x0, D=rc.z1-rc.z0; const ins=U*0.2; const n= dense? 2+Math.floor(rnd()*3) : 1+Math.floor(rnd()*2);
-    // split the rect into n cells along its long axis, with gaps
-    const alongX=W>=D; const L=alongX?W:D; const cuts=[0]; for(let i=1;i<n;i++) cuts.push(R(0.25,0.75)*0+i/n+R(-0.08,0.08)); cuts.push(1); cuts.sort();
-    for(let i=0;i<n;i++){ const a=cuts[i], b=cuts[i+1]; const gap=U*0.18; let x0,x1,z0,z1;
-      if(alongX){ x0=rc.x0+ins+(W-2*ins)*a+gap/2; x1=rc.x0+ins+(W-2*ins)*b-gap/2; z0=rc.z0+ins+R(0,0.2)*D; z1=rc.z1-ins-R(0,0.2)*D; } else { z0=rc.z0+ins+(D-2*ins)*a+gap/2; z1=rc.z0+ins+(D-2*ins)*b-gap/2; x0=rc.x0+ins+R(0,0.2)*W; x1=rc.x1-ins-R(0,0.2)*W; }
-      if(x1-x0<U*0.3||z1-z0<U*0.3) continue; const hh=(h-U*0.12)*(rnd()<0.6?1:R(0.45,0.85)); const k=rnd(); const col=solidCol();
-      if(k<0.55) box(x0,y,z0,x1,y+hh,z1,col);
-      else if(k<0.75 && has('cylinders')){ const r=Math.min(x1-x0,z1-z0)/2; cyl((x0+x1)/2,y,(z0+z1)/2,r,y+hh,col); }
-      else if(k<0.85){ const r=Math.min(x1-x0,z1-z0,hh)*0.45; put('spheres',V((x0+x1)/2,y+r,(z0+z1)/2),[r*2,r*2,r*2],1,col); }
-      else { const ax=(x1-x0)>(z1-z0)?0:2; const r=Math.min(hh,(ax===0?z1-z0:x1-x0))*0.45; put('cylinders',V((x0+x1)/2,y+r,(z0+z1)/2),[r*2,(ax===0?x1-x0:z1-z0),r*2],ax,col); }
+  // ---- interior fill: 3–6 cells, mixed primitives, small items stacked on medium ones (never floating) ----
+  function fillFloor(rc,y,h,dense){ const W=rc.x1-rc.x0, D=rc.z1-rc.z0; const ins=U*0.22; const n= dense? 3+Math.floor(rnd()*4) : 2+Math.floor(rnd()*2);
+    const alongX=W>=D; const cuts=[0]; for(let i=1;i<n;i++) cuts.push(i/n+R(-0.06,0.06)); cuts.push(1); cuts.sort((a,b)=>a-b);
+    const top=y+h-U*0.14;
+    for(let i=0;i<n;i++){ const a=cuts[i], b=cuts[i+1]; const gap=U*0.16; let x0,x1,z0,z1;
+      if(alongX){ x0=rc.x0+ins+(W-2*ins)*a+gap/2; x1=rc.x0+ins+(W-2*ins)*b-gap/2; const sh=R(0,0.25)*D; z0=rc.z0+ins+(rnd()<0.5?sh:0); z1=rc.z1-ins-(rnd()<0.5?sh:0); }
+      else { z0=rc.z0+ins+(D-2*ins)*a+gap/2; z1=rc.z0+ins+(D-2*ins)*b-gap/2; const sh=R(0,0.25)*W; x0=rc.x0+ins+(rnd()<0.5?sh:0); x1=rc.x1-ins-(rnd()<0.5?sh:0); }
+      if(x1-x0<U*0.35||z1-z0<U*0.35) continue; const k=rnd(); const col=solidCol(); const cx=(x0+x1)/2, cz=(z0+z1)/2; const mn=Math.min(x1-x0,z1-z0);
+      let hh=(top-y)*(rnd()<0.45?1:R(0.35,0.8)); let yTop=y+hh;
+      if(k<0.3){ box(x0,y+EPS,z0,x1,yTop,z1,col); }
+      else if(k<0.45){ cyl(cx,y+EPS,cz,mn/2,yTop,col); }
+      else if(k<0.55){ // stepped pair
+        const h1=hh*R(0.4,0.6); box(x0,y+EPS,z0,x1,y+h1,z1,col); const s2=R(0.45,0.75); box(cx-(x1-x0)*s2/2,y+h1,cz-(z1-z0)*s2/2,cx+(x1-x0)*s2/2,Math.min(top,y+h1+hh*R(0.4,0.7)),cz+(z1-z0)*s2/2,solidCol()); yTop=y+h1; }
+      else if(k<0.65){ const r=Math.min(mn,hh)*0.45; put('spheres',V(cx,y+r+EPS,cz),[r*2,r*2,r*2],1,col); yTop=y+r*2; }
+      else if(k<0.75){ const ax=(x1-x0)>(z1-z0)?0:2; const r=Math.min(hh,mn)*0.45; put('cylinders',V(cx,y+r+EPS,cz),[r*2,(ax===0?x1-x0:z1-z0),r*2],ax,col); yTop=y+r*2; }
+      else if(k<0.85){ // cluster of 2–4 small drums/boxes
+        const m=2+Math.floor(rnd()*3); for(let q=0;q<m;q++){ const s=mn*R(0.25,0.4); const px=R(x0+s,x1-s), pz=R(z0+s,z1-s); const qh=hh*R(0.3,0.9); rnd()<0.5? cyl(px,y+EPS,pz,s*0.5,y+qh,solidCol()) : box(px-s/2,y+EPS,pz-s/2,px+s/2,y+qh,pz+s/2,solidCol()); } continue; }
+      else if(k<0.93 && has('planes')){ // fin panels standing on the floor
+        const m=2+Math.floor(rnd()*3); for(let q=0;q<m;q++){ const t=(q+0.5)/m; const px=alongX? x0+(x1-x0)*t : cx, pz=alongX? cz : z0+(z1-z0)*t; const L=alongX? (z1-z0) : (x1-x0); box(px-(alongX?U*0.04:L/2),y+EPS,pz-(alongX?L/2:U*0.04),px+(alongX?U*0.04:L/2),y+hh*R(0.5,1),pz+(alongX?L/2:U*0.04),solidCol()); } continue; }
+      else { box(x0,y+EPS,z0,x1,y+hh*0.25,z1,col); const r=mn*0.3; cyl(cx,y+hh*0.25,cz,r,Math.min(top,y+hh*0.25+hh*R(0.4,0.75)),solidCol()); continue; }
+      // occasionally stack a small item on top (resting, not floating)
+      if(rnd()<0.35 && top-yTop>U*0.4){ const s=mn*R(0.2,0.35); rnd()<0.5? box(cx-s/2,yTop,cz-s/2,cx+s/2,yTop+Math.min(s,top-yTop),cz+s/2,solidCol()) : (Math.min(s,top-yTop)>s*0.9? put('spheres',V(cx,yTop+s/2,cz),[s,s,s],1,solidCol()) : null); }
     } }
   const has=t=>types.includes(t);
   // ---- 1. footprints ----
@@ -692,95 +707,119 @@ function genV2(types,fills){
   const nWrap=Math.round(latt*N*0.8+(rnd()<latt?0.5:0)); [...S].sort(()=>rnd()-0.5).slice(0,Math.min(N-1,nWrap)).forEach(o=>o.wrap=true);
   let cx=0,cz=0,w=0; for(const o of S){ const m=o.r*o.r*o.levels; cx+=o.x*m; cz+=o.z*m; w+=m; } cx/=w; cz/=w;
   for(const o of S){ o.x=snap(o.x-cx); o.z=snap(o.z-cz); }
-  // ---- 2. mega connectors: smooth paths threading the gaps ----
+  // ---- 2. mega connectors: one continuous road-like surface; straight runs + rounded bends, ≤2 ramps, optional trellis ----
   const megas=[]; const ext=Math.max(...S.map(o=>Math.hypot(o.x,o.z)+o.r))*2.6;
   const lowY=Math.min(...S.map(o=>o.yb));
+  let gidN=1;
   for(let k=0;k<Math.round(P.megaConnectors);k++){ const ang=(k===0? rnd()*Math.PI : megas[0].ang+Math.PI/2+R(-0.3,0.3)); const dir=V(Math.cos(ang),0,Math.sin(ang)), nrm=V(-dir.z,0,dir.x);
-    const W=U*R(1.6,2.4), T=U*0.28; const y=lowY+(k===0?0:LH*Math.max(1,Math.round(R(1,3))));
-    // waypoints: sort structures along dir, put a waypoint in each gap, alternating sides
+    const W=U*R(1.6,2.4), T=U*0.28; const y0=lowY+LH*Math.round(R(0,3)*(0.3+chaos));
     const srt=[...S].sort((a,b)=>(a.x*dir.x+a.z*dir.z)-(b.x*dir.x+b.z*dir.z)); const pts=[V(0,0,0).addScaledVector(dir,-ext).addScaledVector(nrm,R(-1,1)*meanR)];
-    for(let i=0;i<srt.length;i++){ const o=srt[i]; const side=(i%2===0?1:-1)*(rnd()<0.85?1:-1); const p=V(o.x,0,o.z).addScaledVector(nrm,side*(o.r+W*0.9+U*0.4)); if(rnd()<0.3*(0.5+chaos)){ const a0=Math.atan2(p.z-o.z,p.x-o.x); const rr=o.r+W*0.9+U*0.4; for(const da of [-0.9,0,0.9]) pts.push(V(o.x+Math.cos(a0+da)*rr,0,o.z+Math.sin(a0+da)*rr)); } else pts.push(p); }
+    for(let i=0;i<srt.length;i++){ const o=srt[i]; const side=(i%2===0?1:-1)*(rnd()<0.85?1:-1); const rr=o.r+W*0.9+U*0.4; const p=V(o.x,0,o.z).addScaledVector(nrm,side*rr); if(rnd()<0.3*(0.5+chaos)){ const a0=Math.atan2(p.z-o.z,p.x-o.x); for(const da of [-0.9,0,0.9]) pts.push(V(o.x+Math.cos(a0+da)*rr,0,o.z+Math.sin(a0+da)*rr)); } else pts.push(p); }
     pts.push(V(0,0,0).addScaledVector(dir,ext).addScaledVector(nrm,R(-1,1)*meanR));
-    // road-like path: straight runs joined by rounded bends (fillets); optional gentle grade changes and a wrap around one structure
-    const cp=[]; const fil=[]; 
-    for(let i=0;i<pts.length;i++){ if(i===0||i===pts.length-1){ fil.push({p:pts[i]}); continue; }
+    // fillet corners
+    const cp=[]; const pushPt=p=>{ if(!cp.length || cp[cp.length-1].distanceTo(p)>U*0.05) cp.push(p.clone()); };
+    for(let i=0;i<pts.length;i++){ if(i===0||i===pts.length-1){ pushPt(pts[i]); continue; }
       const a=pts[i-1], b=pts[i], c=pts[i+1]; const d1=b.clone().sub(a), d2=c.clone().sub(b); const l1=d1.length(), l2=d2.length(); d1.normalize(); d2.normalize();
-      const turn=Math.acos(Math.max(-1,Math.min(1,d1.dot(d2)))); if(turn<0.05){ fil.push({p:b}); continue; }
-      const rad=Math.min(l1,l2)*0.45*R(0.6,1); const t=rad*Math.tan(turn/2); const tt=Math.min(t,Math.min(l1,l2)*0.45); fil.push({p:b.clone().addScaledVector(d1,-tt),arcTo:b.clone().addScaledVector(d2,tt),corner:b}); }
-    const pushPt=p=>{ if(!cp.length || cp[cp.length-1].distanceTo(p)>U*0.05) cp.push(p.clone()); };
-    for(const fp of fil){ pushPt(fp.p); if(fp.arcTo){ const n=6; for(let k=1;k<=n;k++){ const t=k/n; const q=fp.p.clone().multiplyScalar((1-t)*(1-t)).add(fp.corner.clone().multiplyScalar(2*t*(1-t))).add(fp.arcTo.clone().multiplyScalar(t*t)); pushPt(q); } } }
-    // densify straights + grade: occasional ramps between levels on long straights
-    const dense=[]; let yy=y; const grades=[];
-    for(let i=0;i<cp.length-1;i++){ const a=cp[i], b=cp[i+1]; const L=a.distanceTo(b); const n=Math.max(1,Math.round(L/(U*3.5))); for(let k=0;k<n;k++) dense.push(a.clone().lerp(b,k/n)); }
-    dense.push(cp[cp.length-1].clone());
-    let target=yy; for(let i=0;i<dense.length;i++){ if(i%Math.max(12,Math.round(dense.length/4))===0 && rnd()<0.5*chaos+0.2) target=y+LH*Math.round(R(-1,2)); yy+= (target-yy)*0.3; dense[i].y=yy-T/2; }
-    const cpF=dense;
-    const deckCol=COL.struct, edgeCol=pick(COL.accent);
-    for(let i=0;i<cpF.length-1;i++){ const a=cpF[i], b=cpF[i+1]; const d=b.clone().sub(a).normalize(); const n2=V(-d.z,0,d.x).normalize();
-      rot('cubes',a.clone().addScaledVector(d,-U*0.03),b.clone().addScaledVector(d,U*0.03),W,deckCol,T);
-      for(const s of [-1,1]) rot('cubes',a.clone().addScaledVector(n2,s*W*0.42).add(V(0,-T*0.9,0)),b.clone().addScaledVector(n2,s*W*0.42).add(V(0,-T*0.9,0)),U*0.12,edgeCol,U*0.22); }
-    megas.push({ang,dir,nrm,y,W,cp:cpF}); }
-  for(const o of S) for(const m of megas){ let dmin=1e9; for(const p of m.cp){ dmin=Math.min(dmin,Math.hypot(p.x-o.x,p.z-o.z)); } if(dmin<o.r+m.W*1.2 && rnd()<0.8){ let best=m.cp[0],bd=1e9; for(const p of m.cp){ const dd=Math.hypot(p.x-o.x,p.z-o.z); if(dd<bd){bd=dd;best=p;} } o.yb=Math.round((best.y+U*0.14)/LH)*LH; o.onMega=true; break; } }
-  // ---- 3. footprint → structure ----
-  function footRects(o,scale=1,dx=0,dz=0){ const r=o.r*scale, x=o.x+dx, z=o.z+dz; const q=v=>Math.max(U*0.5,snap(v));
-    if(o.shape==='rect') return [{x0:x-q(r),x1:x+q(r*o.ax),z0:z-q(r*o.az),z1:z+q(r*o.az)}];
-    if(o.shape==='L') return [{x0:x-q(r),x1:x+q(r),z0:z-q(r*0.4),z1:z+q(r*0.4)},{x0:x+q(r*0.2),x1:x+q(r),z0:z+q(r*0.4),z1:z+q(r)}];
-    if(o.shape==='T') return [{x0:x-q(r),x1:x+q(r),z0:z-q(r*0.35),z1:z+q(r*0.35)},{x0:x-q(r*0.35),x1:x+q(r*0.35),z0:z+q(r*0.35),z1:z+q(r)}];
-    if(o.shape==='pair') return [{x0:x-q(r),x1:x-q(r*0.15),z0:z-q(r*0.8),z1:z+q(r*0.5)},{x0:x+q(r*0.15),x1:x+q(r),z0:z-q(r*0.5),z1:z+q(r*0.8)}];
+      const turn=Math.acos(Math.max(-1,Math.min(1,d1.dot(d2)))); if(turn<0.05){ pushPt(b); continue; }
+      const tt=Math.min(Math.min(l1,l2)*0.45, Math.min(l1,l2)*0.45*R(0.6,1)*Math.tan(turn/2)+U); const p0=b.clone().addScaledVector(d1,-tt), p1=b.clone().addScaledVector(d2,tt);
+      pushPt(p0); const n=8; for(let q=1;q<=n;q++){ const t=q/n; pushPt(p0.clone().multiplyScalar((1-t)*(1-t)).add(b.clone().multiplyScalar(2*t*(1-t))).add(p1.clone().multiplyScalar(t*t))); } }
+    // cumulative length → ramps (0–2), each a smooth level change over ~4U·LH
+    const cum=[0]; for(let i=1;i<cp.length;i++) cum.push(cum[i-1]+cp[i].distanceTo(cp[i-1])); const tot=cum[cum.length-1];
+    const nR= rnd()<0.85? (rnd()<0.5?1:2) : 0; const ramps=[]; for(let r=0;r<nR;r++){ const c=tot*(r===0? R(0.2,0.45) : R(0.55,0.8)); const dy=LH*(rnd()<0.5?-1:1)*(1+Math.floor(rnd()*2)); ramps.push({c,len:Math.abs(dy)*R(3,5),dy}); }
+    const yAt=s=>{ let yy=y0; for(const r of ramps){ const t=Math.max(0,Math.min(1,(s-(r.c-r.len/2))/r.len)); yy+=r.dy*(t*t*(3-2*t)); } return yy; };
+    // resample: dense in ramps/bends, coarse on straights
+    const sp=[]; let s=0; while(s<tot){ sp.push(s); const inRamp=ramps.some(r=>Math.abs(s-r.c)<r.len*0.6); s+= inRamp? U*0.6 : U*1.0; } sp.push(tot);
+    const at=s=>{ let i=1; while(i<cum.length-1 && cum[i]<s) i++; const t=(s-cum[i-1])/Math.max(1e-6,cum[i]-cum[i-1]); const p=cp[i-1].clone().lerp(cp[i],t); p.y=yAt(s); return p; };
+    const path=sp.map(at);
+    const gid=gidN++, gidE=gidN++, gidT=gidN++; const deckCol=COL.struct, edgeCol=pick(COL.accent); const trellis=rnd()<0.35; const tst=latticeStyle(); tst.bay=U*R(0.7,1.1);
+    for(let i=0;i<path.length-1;i++){ const a=path[i], b=path[i+1]; const d=b.clone().sub(a).normalize(); const n2=V(-d.z,0,d.x).normalize();
+      const it1=rotItem('road',a.clone().addScaledVector(d,-U*0.04).add(V(0,-T/2,0)),b.clone().addScaledVector(d,U*0.04).add(V(0,-T/2,0)),W,deckCol,T); it1.gid=gid;
+      for(const sgn of [-1,1]){ const it2=rotItem('road',a.clone().addScaledVector(n2,sgn*W*0.42).add(V(0,-T*1.3,0)).addScaledVector(d,-U*0.04),b.clone().addScaledVector(n2,sgn*W*0.42).add(V(0,-T*1.3,0)).addScaledVector(d,U*0.04),U*0.12,edgeCol,U*0.24); it2.gid=gidE; }
+      if(trellis){ const dep=U*0.9; for(const sgn of [-1,1]){ const A=a.clone().addScaledVector(n2,sgn*W*0.4).add(V(0,-T,0)), Bp=b.clone().addScaledVector(n2,sgn*W*0.4).add(V(0,-T,0)); lrod(A.clone().add(V(0,-dep,0)),Bp.clone().add(V(0,-dep,0)),tst.member*1.3,tst.col).gid=gidT; lrod(A,A.clone().add(V(0,-dep,0)),tst.member,tst.col).gid=gidT; lrod((i%2?A:A.clone().add(V(0,-dep,0))),(i%2?Bp.clone().add(V(0,-dep,0)):Bp),tst.member*0.85,tst.col).gid=gidT; } }
+    }
+    megas.push({ang,dir,nrm,y:y0,W,cp:path}); }
+  for(const o of S) for(const m of megas){ let best=null,bd=1e9; for(const p of m.cp){ const dd=Math.hypot(p.x-o.x,p.z-o.z); if(dd<bd){bd=dd;best=p;} } if(bd<o.r+m.W*1.2 && rnd()<0.8){ o.yb=Math.round(best.y/LH)*LH; o.onMega=true; break; } }
+  // ---- 3. footprint → structure (planned blocks so every slab is supported from below) ----
+  function footRects(o,scale=1,dx=0,dz=0,shape=o.shape){ const r=o.r*scale, x=o.x+dx, z=o.z+dz; const q=v=>Math.max(U*0.5,snap(v));
+    if(shape==='rect') return [{x0:x-q(r),x1:x+q(r*o.ax),z0:z-q(r*o.az),z1:z+q(r*o.az)}];
+    if(shape==='L') return [{x0:x-q(r),x1:x+q(r),z0:z-q(r*0.4),z1:z+q(r*0.4)},{x0:x+q(r*0.2),x1:x+q(r),z0:z+q(r*0.4),z1:z+q(r)}];
+    if(shape==='T') return [{x0:x-q(r),x1:x+q(r),z0:z-q(r*0.35),z1:z+q(r*0.35)},{x0:x-q(r*0.35),x1:x+q(r*0.35),z0:z+q(r*0.35),z1:z+q(r)}];
+    if(shape==='pair') return [{x0:x-q(r),x1:x-q(r*0.15),z0:z-q(r*0.8),z1:z+q(r*0.5)},{x0:x+q(r*0.15),x1:x+q(r),z0:z-q(r*0.5),z1:z+q(r*0.8)}];
     return null; }
-  for(const o of S){ o.ax=R(0.7,1); o.az=R(0.6,0.9); o.floors=[]; let y=o.yb; let scale=1, dx=0, dz=0; let lev=0; const isCirc=o.shape==='circle';
-    const hasCore=rnd()<0.6; const sty=latticeStyle(); o.sty=sty; const slabT=U*0.12;
+  const ovl=(a,b)=>({x0:Math.max(a.x0,b.x0),x1:Math.min(a.x1,b.x1),z0:Math.max(a.z0,b.z0),z1:Math.min(a.z1,b.z1)});
+  const slabT=U*0.12;
+  for(const o of S){ o.ax=R(0.7,1); o.az=R(0.6,0.9); o.floors=[]; const isCirc=o.shape==='circle';
+    const hasCore=rnd()<0.6; const sty=latticeStyle(); o.sty=sty;
+    const B=[]; let y=o.yb+(o.onMega?U*0.03:0), scale=1, dx=0, dz=0, lev=0, shape=o.shape;
     while(lev<o.levels){ const blk=Math.min(o.levels-lev, 1+Math.floor(rnd()*3)); const h=blk*LH; const roll=rnd();
       const type= (!o.wrap && roll<latt*0.35)? 'lattice' : roll<0.18? 'open' : (roll<0.25 && lev>0 && hasCore)? 'void' : 'solid';
-      if(isCirc){ const r=o.r*scale; if(type!=='void') cyl(o.x,y-slabT,o.z,r*1.08,y,COL.struct);
-        if(type==='solid'){ if(rnd()<0.5) cyl(o.x,y,o.z,r*R(0.75,0.95),y+h-slabT,solidCol()); else { cyl(o.x,y,o.z,r*0.45,y+h-slabT,solidCol()); const n=4+2*Math.floor(rnd()*3); const pr=r*0.24; const hh=(h-slabT)*R(0.5,0.95); for(let k=0;k<n;k++){ const a1=k/n*Math.PI*2; const px=o.x+Math.cos(a1)*r*0.72, pz=o.z+Math.sin(a1)*r*0.72; rnd()<0.5? cyl(px,y,pz,pr,y+hh,solidCol()) : box(px-pr,y,pz-pr,px+pr,y+hh,pz+pr,solidCol()); } } }
-        else if(type==='lattice'){ latticeCyl(o.x,o.z,r,y,y+h-slabT,sty); if(rnd()<0.7) cyl(o.x,y,o.z,r*0.45,y+h*0.8,solidCol()); }
-        else if(type==='open'){ const n=4+2*Math.floor(rnd()*2); for(let k=0;k<n;k++){ const a1=k/n*Math.PI*2; cyl(o.x+Math.cos(a1)*r*0.85,y,o.z+Math.sin(a1)*r*0.85,U*0.09,y+h-slabT,COL.struct); } if(rnd()<0.6) cyl(o.x,y,o.z,r*0.5,y+(h-slabT)*R(0.5,0.9),solidCol()); }
-        o.floors.push({y,rect:{x0:o.x-r,x1:o.x+r,z0:o.z-r,z1:o.z+r},circ:true,r});
-      } else { const rects=footRects(o,scale,dx,dz);
-        for(const rc of rects){ if(type!=='void') box(rc.x0,y-slabT,rc.z0,rc.x1,y,rc.z1,COL.struct);
-          if(type==='solid'){ fillFloor(rc,y,h,true);
-            if(!o.wrap && rnd()<0.2){ for(const [px,pz] of [[rc.x0,rc.z0],[rc.x1,rc.z0],[rc.x1,rc.z1],[rc.x0,rc.z1]]) box(px-U*0.09,y,pz-U*0.09,px+U*0.09,y+h-slabT,pz+U*0.09,COL.struct); if(rnd()<0.5){ cyl(R(rc.x0+U*0.4,rc.x1-U*0.4),y,rc.z1+U*0.25,U*0.13,y+h,pick(COL.accent)); } } }
-          else if(type==='open'){ const n=rnd()<0.5?1:2; for(let k=0;k<n;k++){ const px=R(rc.x0+U*0.3,rc.x1-U*0.3), pz=R(rc.z0+U*0.3,rc.z1-U*0.3); rnd()<0.5? cyl(px,y,pz,U*R(0.12,0.3),y+h-slabT,COL.struct) : box(px-U*0.1,y,pz-U*0.1,px+U*0.1,y+h-slabT,pz+U*0.1,COL.struct); } fillFloor(rc,y,h*R(0.4,0.75),false); }
-          else if(type==='lattice'){ latticeBox(rc,y,y+h-slabT,sty,-U*0.05); fillFloor(rc,y,h*R(0.5,0.9),false); }
-          o.floors.push({y,rect:rc}); }
-      }
-      if(type==='void' || (hasCore && rnd()<0.15)){ const r=U*R(0.3,0.5); cyl(o.x+(isCirc?0:dx),y-LH*0.3,o.z+(isCirc?0:dz),r,y+h+LH*0.5,pick(COL.accent)); }
+      let rects=isCirc?null:footRects(o,scale,dx,dz,shape);
+      // keep the new block resting on the previous one: drop rects that don't overlap the block below
+      if(B.length && !isCirc){ const prev=B[B.length-1].rects; rects=rects.filter(r=>prev.some(p=>{ const q=ovl(r,p); return q.x1-q.x0>U*0.6&&q.z1-q.z0>U*0.6; })); if(!rects.length) rects=prev.map(r=>({...r})); }
+      B.push({y,h,type,r:o.r*scale,rects,dx,dz});
       y+=h; lev+=blk;
       const st=rnd(); if(st<0.3*(0.5+chaos)) scale*=R(1.1,1.3); else if(st<0.6) scale*=R(0.72,0.92);
       scale=Math.min(1.45,Math.max(0.45,scale)); if(!isCirc && rnd()<0.35*(0.4+chaos)){ dx+=snap(R(-1,1)*o.r*0.35); dz+=snap(R(-1,1)*o.r*0.35); }
-      if(!isCirc && rnd()<0.12*chaos) o.shape=pick(['rect','L','T']);
+      if(!isCirc && rnd()<0.12*chaos) shape=pick(['rect','L','T']);
     }
     o.top=y;
-    // full lattice wrap
+    for(let bi=0;bi<B.length;bi++){ const bk=B[bi], nx=B[bi+1]; const y=bk.y, h=bk.h, type=bk.type;
+      if(isCirc){ const r=bk.r; if(type!=='void' || bi===0) cyl(o.x,y-slabT,o.z,r*1.08,y,COL.struct);
+        if(type==='solid'){ if(rnd()<0.45) cyl(o.x,y+EPS,o.z,r*R(0.75,0.95),y+h-slabT,solidCol()); else { cyl(o.x,y+EPS,o.z,r*0.42,y+h-slabT,solidCol()); const n=4+2*Math.floor(rnd()*3); const pr=r*0.2; for(let k=0;k<n;k++){ const a1=k/n*Math.PI*2; const px=o.x+Math.cos(a1)*r*0.7, pz=o.z+Math.sin(a1)*r*0.7; const hh=(h-slabT)*R(0.4,0.95); const kk=rnd(); kk<0.4? cyl(px,y+EPS,pz,pr,y+hh,solidCol()) : kk<0.75? box(px-pr,y+EPS,pz-pr,px+pr,y+hh,pz+pr,solidCol()) : put('spheres',V(px,y+pr+EPS,pz),[pr*2,pr*2,pr*2],1,solidCol()); } } }
+        else if(type==='lattice'){ latticeCyl(o.x,o.z,r*0.98,y,y+h-slabT,sty); if(rnd()<0.7) cyl(o.x,y+EPS,o.z,r*0.45,y+h*0.8,solidCol()); }
+        else if(type==='open'){ if(rnd()<0.6) cyl(o.x,y+EPS,o.z,r*0.5,y+(h-slabT)*R(0.5,0.9),solidCol()); }
+        const rs=Math.min(r, nx? nx.r : r)*0.82; const np=6; for(let k=0;k<np;k++){ const a1=k/np*Math.PI*2+0.26; cyl(o.x+Math.cos(a1)*rs,y,o.z+Math.sin(a1)*rs,U*0.08,y+h-slabT,COL.struct); }
+        o.floors.push({y,rect:{x0:o.x-r,x1:o.x+r,z0:o.z-r,z1:o.z+r},circ:true,r});
+      } else {
+        for(const rc of bk.rects){ if(type!=='void' || bi===0) box(rc.x0,y-slabT,rc.z0,rc.x1,y,rc.z1,COL.struct);
+          if(type==='solid'){ fillFloor(rc,y,h,true);
+            if(!o.wrap && rnd()<0.2){ const m=U*0.09; for(const [px,pz] of [[rc.x0+m,rc.z0+m],[rc.x1-m,rc.z0+m],[rc.x1-m,rc.z1-m],[rc.x0+m,rc.z1-m]]) box(px-m,y,pz-m,px+m,y+h-slabT,pz+m,COL.struct); if(rnd()<0.5){ cyl(R(rc.x0+U*0.4,rc.x1-U*0.4),y,rc.z1-U*0.16,U*0.12,y+h-slabT,pick(COL.accent)); } } }
+          else if(type==='open'){ fillFloor(rc,y,h*R(0.45,0.8),false); }
+          else if(type==='lattice'){ latticeBox(rc,y,y+h-slabT,sty,-U*0.06); fillFloor(rc,y,h*R(0.5,0.9),false); }
+          const ups= nx? nx.rects.map(r2=>ovl(rc,r2)).filter(q=>q.x1-q.x0>U*0.5&&q.z1-q.z0>U*0.5) : [rc];
+          for(const q of ups){ const m=U*0.22; const w=U*0.08; for(const [px,pz] of [[q.x0+m,q.z0+m],[q.x1-m,q.z0+m],[q.x1-m,q.z1-m],[q.x0+m,q.z1-m]]) box(px-w,y,pz-w,px+w,y+h-slabT,pz+w,COL.struct); }
+          o.floors.push({y,rect:rc}); }
+      }
+      if(type==='void' || (hasCore && rnd()<0.12)){ const r=U*R(0.3,0.5); cyl(o.x+(isCirc?0:bk.dx),y-slabT,o.z+(isCirc?0:bk.dz),r,y+h,pick(COL.accent)); }
+    }
     if(o.wrap){ const fr=o.floors.map(f=>f.rect); const bb={x0:Math.min(...fr.map(r=>r.x0)),x1:Math.max(...fr.map(r=>r.x1)),z0:Math.min(...fr.map(r=>r.z0)),z1:Math.max(...fr.map(r=>r.z1))};
       if(isCirc) latticeCyl(o.x,o.z,(bb.x1-bb.x0)/2+U*0.35,o.yb,o.top,sty); else latticeBox(bb,o.yb,o.top,sty,U*0.35); }
-    // roof
-    const top=o.floors[o.floors.length-1];
-    if(top){ const rc=top.rect; if(!isCirc) box(rc.x0,y-slabT,rc.z0,rc.x1,y,rc.z1,COL.struct); else cyl(o.x,y-slabT,o.z,top.r*1.08,y,COL.struct);
-      o.roof={y,rc,circ:isCirc,r:top.r};
-      const c=rnd(); const cxr=(rc.x0+rc.x1)/2, czr=(rc.z0+rc.z1)/2; const minD=Math.min(rc.x1-rc.x0,rc.z1-rc.z0);
-      if(c<0.25){ /* blank */ }
-      else if(c<0.62){ const n=2+Math.floor(rnd()*4); for(let k=0;k<n;k++){ const s=U*R(0.25,0.7); let px,pz; if(isCirc){ const a1=rnd()*Math.PI*2, d=R(0,top.r*0.6); px=o.x+Math.cos(a1)*d; pz=o.z+Math.sin(a1)*d; } else { px=R(rc.x0+s,rc.x1-s); pz=R(rc.z0+s,rc.z1-s); }
-          const kk=rnd(); if(kk<0.35) cyl(px,y,pz,s*0.5,y+s*R(0.8,2),solidCol()); else if(kk<0.7) box(px-s/2,y,pz-s/2,px+s/2,y+s*R(0.4,1),pz+s/2,solidCol()); else if(kk<0.85) rot('rods',V(px,y,pz),V(px,y+LH*R(0.8,2),pz),U*0.05,COL.line); else put('cylinders',V(px,y+s*0.45,pz),[s*0.9,s*1.6,s*0.9],rnd()<0.5?0:2,solidCol()); } }
-      else if(c<0.8){ const s=Math.min(U*R(0.5,0.9),minD*0.4); let yy=y; for(let k=0;k<2+Math.floor(rnd()*3);k++){ isCirc? cyl(o.x,yy,o.z,s*0.55,yy+s*0.8,k%2?solidCol():pick(COL.accent)) : box(cxr-s/2,yy,czr-s/2,cxr+s/2,yy+s*0.8,czr+s/2,k%2?solidCol():pick(COL.accent)); yy+=s*0.82; } }
-      else if(c<0.88){ const r=minD*R(0.15,0.28); put('spheres',V(isCirc?o.x:cxr,y+r,isCirc?o.z:czr),[r*2,r*2,r*2],1,pick(COL.accent)); }
-      else if(c<0.94){ const r=minD*R(0.15,0.25); put('rings',V(isCirc?o.x:cxr,y+r*0.95,isCirc?o.z:czr),[r*2,U*0.1,r*2],rnd()<0.5?0:2,pick(COL.accent),{noBox:true}); }
-      else { rot('rods',V(isCirc?o.x:cxr,y,isCirc?o.z:czr),V(isCirc?o.x:cxr,y+LH*R(2,4),isCirc?o.z:czr),U*0.07,COL.line); } }
+    const last=B[B.length-1]; const yR=o.top;
+    if(last){ const rc= isCirc? {x0:o.x-last.r,x1:o.x+last.r,z0:o.z-last.r,z1:o.z+last.r} : last.rects.reduce((m,r)=> (r.x1-r.x0)*(r.z1-r.z0)>(m.x1-m.x0)*(m.z1-m.z0)?r:m);
+      if(!isCirc) for(const r of last.rects) box(r.x0,yR-slabT,r.z0,r.x1,yR,r.z1,COL.struct); else cyl(o.x,yR-slabT,o.z,last.r*1.08,yR,COL.struct);
+      o.roof={y:yR,rc,circ:isCirc,r:last.r}; roofKit(o,rc,yR,isCirc,last.r); }
   }
+  function roofKit(o,rc,y,isCirc,rr){ const cxr=isCirc?o.x:(rc.x0+rc.x1)/2, czr=isCirc?o.z:(rc.z0+rc.z1)/2; const minD=Math.min(rc.x1-rc.x0,rc.z1-rc.z0); const c=rnd();
+    const spot=(s)=>{ if(isCirc){ const a1=rnd()*Math.PI*2, d=R(0,rr*0.6); return [o.x+Math.cos(a1)*d, o.z+Math.sin(a1)*d]; } return [R(rc.x0+s,rc.x1-s), R(rc.z0+s,rc.z1-s)]; };
+    if(c<0.2) return;
+    if(c<0.5){ const n=3+Math.floor(rnd()*5); for(let k=0;k<n;k++){ const s=Math.min(U*R(0.25,0.75),minD*0.3); const [px,pz]=spot(s); const kk=rnd();
+        if(kk<0.22) cyl(px,y,pz,s*0.5,y+s*R(0.8,2),solidCol());
+        else if(kk<0.44) box(px-s/2,y,pz-s/2,px+s/2,y+s*R(0.3,0.9),pz+s/2,solidCol());
+        else if(kk<0.56) rot('rods',V(px,y,pz),V(px,y+LH*R(0.8,2),pz),U*0.05,COL.line);
+        else if(kk<0.68) put('cylinders',V(px,y+s*0.4,pz),[s*0.8,s*1.6,s*0.8],rnd()<0.5?0:2,solidCol());
+        else if(kk<0.8){ cyl(px,y,pz,s*0.08,y+s*0.6,COL.struct); cyl(px,y+s*0.6,pz,s*0.55,y+s*0.68,pick(COL.accent)); }
+        else if(kk<0.9){ const h1=s*R(0.3,0.5); box(px-s/2,y,pz-s/2,px+s/2,y+h1,pz+s/2,solidCol()); box(px-s/4,y+h1,pz-s/4,px+s/4,y+h1+s*0.4,pz+s/4,solidCol()); }
+        else put('spheres',V(px,y+s*0.4,pz),[s*0.8,s*0.8,s*0.8],1,pick(COL.accent)); } return; }
+    if(c<0.62){ let x0=rc.x0,x1=rc.x1,z0=rc.z0,z1=rc.z1,yy=y; for(let k=0;k<2+Math.floor(rnd()*2);k++){ const sh=Math.min(x1-x0,z1-z0)*0.18; x0+=sh;x1-=sh;z0+=sh;z1-=sh; if(x1-x0<U*0.4) break; const hh=U*R(0.4,0.8); isCirc? cyl(cxr,yy,czr,(x1-x0)/2,yy+hh,solidCol()) : box(x0,yy,z0,x1,yy+hh,z1,solidCol()); yy+=hh; } return; }
+    if(c<0.72){ const s=Math.min(U*R(0.5,0.9),minD*0.4); let yy=y; for(let k=0;k<2+Math.floor(rnd()*3);k++){ isCirc? cyl(cxr,yy,czr,s*0.55,yy+s*0.8,k%2?solidCol():pick(COL.accent)) : box(cxr-s/2,yy,czr-s/2,cxr+s/2,yy+s*0.8,czr+s/2,k%2?solidCol():pick(COL.accent)); yy+=s*0.8; } return; }
+    if(c<0.8){ const r=Math.min(minD*0.22,U*0.8); const lh=LH*R(0.6,1); for(let k=0;k<4;k++){ const a1=k*Math.PI/2+0.78; cyl(cxr+Math.cos(a1)*r*0.8,y,czr+Math.sin(a1)*r*0.8,U*0.05,y+lh,COL.struct); } cyl(cxr,y+lh,czr,r,y+lh+r*1.4,pick(COL.accent)); return; }
+    if(c<0.87){ const w=Math.min(minD*0.7,U*2.5), hh=LH*R(0.6,1.2); const st=latticeStyle(); st.bay=U*R(0.35,0.6); latticePanel(V(cxr-w/2,y,czr),V(1,0,0),w,hh,st); return; }
+    if(c<0.93){ const r=minD*R(0.15,0.28); put('spheres',V(cxr,y+r,czr),[r*2,r*2,r*2],1,pick(COL.accent)); return; }
+    if(c<0.97){ const r=minD*R(0.15,0.25); put('rings',V(cxr,y+r*0.95,czr),[r*2,U*0.1,r*2],rnd()<0.5?0:2,pick(COL.accent),{noBox:true}); return; }
+    rot('rods',V(cxr,y,czr),V(cxr,y+LH*R(2,4),czr),U*0.07,COL.line); }
   // ---- 4. connections ----
   const E=[]; for(let a=0;a<N;a++) for(let b=a+1;b<N;b++) E.push([Math.hypot(S[a].x-S[b].x,S[a].z-S[b].z)-S[a].r-S[b].r,a,b]); E.sort((p,q)=>p[0]-q[0]);
   const par=[...Array(N).keys()]; const f=x=>par[x]===x?x:(par[x]=f(par[x])); const chosen=[];
   for(const e of E){ const ra=f(e[1]), rb=f(e[2]); if(ra!==rb){ par[ra]=rb; chosen.push(e); } }
-  for(const e of E){ if(!chosen.includes(e) && rnd()<P.connectivity*0.8) chosen.push(e); }
+  for(const e of E){ if(!chosen.includes(e) && e[0]<meanR*4 && rnd()<Math.min(1,P.connectivity*1.3)) chosen.push(e); }
   if(P.connectivity<=0.02) chosen.length=0;
   let major=true; const anchors=[];
   for(const [gapD,a,b] of chosen){ const A=S[a], Bb=S[b];
     const ya=new Set(A.floors.map(fl=>Math.round(fl.y/LH))); const common=[...new Set(Bb.floors.map(fl=>Math.round(fl.y/LH)))].filter(l=>ya.has(l) && l*LH>Math.max(A.yb,Bb.yb));
     if(!common.length) continue;
-    const nLinks=1+(rnd()<P.connectivity*0.7?1:0)+(rnd()<P.connectivity*0.3?1:0); const used=new Set();
+    const nLinks=1+(rnd()<P.connectivity?1:0)+(rnd()<P.connectivity*0.6?1:0)+(rnd()<P.connectivity*0.3?1:0); const used=new Set();
     for(let li=0;li<nLinks;li++){ const lvlI=common[Math.floor(rnd()*common.length)]; if(used.has(lvlI)) continue; used.add(lvlI); const lvl=lvlI*LH;
-    const fa=A.floors.filter(fl=>Math.abs(fl.y-lvl)<1e-3).map(x=>x.rect), fb=Bb.floors.filter(fl=>Math.abs(fl.y-lvl)<1e-3).map(x=>x.rect);
+    const fa=A.floors.filter(fl=>Math.round(fl.y/LH)===lvlI).map(x=>x.rect), fb=Bb.floors.filter(fl=>Math.round(fl.y/LH)===lvlI).map(x=>x.rect); if(!fa.length||!fb.length) continue; const lvlY=A.floors.find(fl=>Math.round(fl.y/LH)===lvlI).y;
     const ax=Math.abs(A.x-Bb.x)>Math.abs(A.z-Bb.z)?0:2; const o=ax===0?2:0; const k0=ax===0?['x0','x1']:['z0','z1'], k1=ax===0?['z0','z1']:['x0','x1'];
     const aFirst=(ax===0?A.x:A.z)<(ax===0?Bb.x:Bb.z);
     const ra=fa.reduce((m,r)=> aFirst? (r[k0[1]]>m[k0[1]]?r:m) : (r[k0[0]]<m[k0[0]]?r:m));
@@ -788,7 +827,7 @@ function genV2(types,fills){
     const L=aFirst?[ra,rb]:[rb,ra];
     const s0=L[0][k0[1]], s1=L[1][k0[0]]; if(s1-s0<U*0.5) continue;
     const ov0=Math.max(L[0][k1[0]],L[1][k1[0]]), ov1=Math.min(L[0][k1[1]],L[1][k1[1]]); if(ov1-ov0<U*0.8) continue;
-    const oc=ov0+(ov1-ov0)*R(0.3,0.7); const span=s1-s0; const P0=V(0,lvl,0), P1=V(0,lvl,0); P0.setComponent(ax,s0); P1.setComponent(ax,s1); P0.setComponent(o,oc); P1.setComponent(o,oc);
+    const oc=ov0+(ov1-ov0)*R(0.3,0.7); const span=s1-s0; const P0=V(0,lvlY,0), P1=V(0,lvlY,0); P0.setComponent(ax,s0); P1.setComponent(ax,s1); P0.setComponent(o,oc); P1.setComponent(o,oc);
     let blocked=false; for(const C of S){ if(C===A||C===Bb) continue; const d2=P1.clone().sub(P0).setY(0); const t=Math.max(0,Math.min(1,V(C.x,0,C.z).sub(P0).setY(0).dot(d2)/Math.max(1e-6,d2.lengthSq()))); const q=P0.clone().lerp(P1,t); if(Math.hypot(q.x-C.x,q.z-C.z)<C.r*1.05 && lvl>C.yb-LH && lvl<C.top+LH) blocked=true; }
     if(blocked) continue;
     const c=P0.clone().lerp(P1,0.5); anchors.push(P0.clone(),P1.clone());
@@ -800,15 +839,15 @@ function genV2(types,fills){
       for(const s of [-1,1]){ const cc=c.clone(); cc.setComponent(o,oc+s*wd*0.45); cc.y=lvl-U*0.3; put('cubes',cc,ax===0?[span,U*0.32,U*0.1]:[U*0.1,U*0.32,span],1,pick(COL.accent)); } }
     }
   }
-  // ---- 5. cables: anchored on slab edges / roof corners at both ends ----
-  const roofPts=S.filter(o=>o.roof).map(o=>{ const rc=o.roof.rc; const corners=o.roof.circ? [0,1,2,3].map(k=>{ const a1=k*Math.PI/2+0.6; return V(o.x+Math.cos(a1)*o.roof.r,o.roof.y,o.z+Math.sin(a1)*o.roof.r); }) : [V(rc.x0+U*0.15,o.roof.y,rc.z0+U*0.15),V(rc.x1-U*0.15,o.roof.y,rc.z0+U*0.15),V(rc.x1-U*0.15,o.roof.y,rc.z1-U*0.15),V(rc.x0+U*0.15,o.roof.y,rc.z1-U*0.15)]; return {o,corners}; });
-  const nc=Math.round(P.connectivity*3);
-  for(let k=0;k<nc && roofPts.length>1;k++){ const A=pick(roofPts); const others=roofPts.filter(q=>q!==A); const B2=pick(others);
-    // high end on A's roof corner (with a mast), low end on a slab edge of B (a floor below its roof)
-    const a=pick(A.corners); const fl=B2.o.floors.filter(f=>f.y<a.y-LH); if(!fl.length) continue; const tf=pick(fl); const rc=tf.rect;
-    const bx=Math.min(Math.max(a.x,rc.x0+U*0.2),rc.x1-U*0.2), bz=Math.min(Math.max(a.z,rc.z0+U*0.2),rc.z1-U*0.2); const b=V(bx,tf.y,bz);
-    const mastH=LH*R(1,2); const aTop=a.clone().add(V(0,mastH,0)); rot('rods',a,aTop,U*0.06,COL.line); box(b.x-U*0.12,b.y,b.z-U*0.12,b.x+U*0.12,b.y+U*0.2,b.z+U*0.12,COL.struct,{noBox:true});
-    const bTop=b.clone().add(V(0,U*0.2,0)); const sag=aTop.distanceTo(bTop)*0.08; let prev=aTop; for(let i=1;i<=18;i++){ const t=i/18; const p=aTop.clone().lerp(bTop,t); p.y-=sag*4*t*(1-t); rot('rods',prev,p,U*0.035,COL.line); prev=p; } }
+  // ---- 5. cables: mid-height slab edge → slab edge on a neighbour at a different height (no poles) ----
+  const nc=Math.round(P.connectivity*6)+1;
+  const edgePt=(o,fl,toward)=>{ const rc=fl.rect; if(fl.circ){ const a1=Math.atan2(toward.z-o.z,toward.x-o.x)+R(-0.5,0.5); return V(o.x+Math.cos(a1)*fl.r*1.06,fl.y-slabT*0.5,o.z+Math.sin(a1)*fl.r*1.06); }
+    const d=toward.clone().sub(V((rc.x0+rc.x1)/2,0,(rc.z0+rc.z1)/2)); if(Math.abs(d.x)>Math.abs(d.z)){ const x=d.x>0?rc.x1:rc.x0; return V(x,fl.y-slabT*0.5,R(rc.z0+U*0.2,rc.z1-U*0.2)); } const z=d.z>0?rc.z1:rc.z0; return V(R(rc.x0+U*0.2,rc.x1-U*0.2),fl.y-slabT*0.5,z); };
+  for(let k=0;k<nc && N>1;k++){ const A=pick(S); const Bs=S.filter(q=>q!==A).sort((p,q)=>Math.hypot(p.x-A.x,p.z-A.z)-Math.hypot(q.x-A.x,q.z-A.z)); const B2=Bs[Math.floor(rnd()*Math.min(2,Bs.length))]; if(!B2) continue;
+    const fa=A.floors.filter((f,i)=>i>0 && i<A.floors.length-1); const fb=B2.floors.filter((f,i)=>i>0); if(!fa.length||!fb.length) continue;
+    const f1=pick(fa); const cand=fb.filter(f=>Math.abs(f.y-f1.y)>LH*0.9); if(!cand.length) continue; const f2=pick(cand);
+    const a=edgePt(A,f1,V(B2.x,0,B2.z)), b=edgePt(B2,f2,V(A.x,0,A.z)); if(a.distanceTo(b)<U*2) continue;
+    const sag=a.distanceTo(b)*R(0.06,0.14); let prev=a; for(let i=1;i<=20;i++){ const t=i/20; const p=a.clone().lerp(b,t); p.y-=sag*4*t*(1-t); rot('rods',prev,p,U*0.035,COL.line); prev=p; } }
   fixCoplanar(items.filter(it=>!it.brace));
   let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9]; for(const it of solids) for(let i=0;i<3;i++){ mn[i]=Math.min(mn[i],it.min[i]); mx[i]=Math.max(mx[i],it.max[i]); }
   const cy=(mn[1]+mx[1])/2; const T=new THREE.Matrix4().makeTranslation(0,-cy,0);
@@ -830,7 +869,7 @@ function build(){
   // burst centre / axis
   const centre=new THREE.Vector3(-4*S,3*S,-6*S);
   const placedDisc=[]; // for wall packing
-  const HALF={cubes:[0.5,0.5,0.5],planes:[0.7,0.5,0.02],cylinders:[0.5,0.6,0.5],discs:[0.75,0.06,0.75],spheres:[0.6,0.6,0.6],rods:[0.06,3,0.06],rings:[0.72,0.72,0.12]};
+  const HALF={road:[0.5,0.5,0.5],latt:[0.06,3,0.06],cubes:[0.5,0.5,0.5],planes:[0.7,0.5,0.02],cylinders:[0.5,0.6,0.5],discs:[0.75,0.06,0.75],spheres:[0.6,0.6,0.6],rods:[0.06,3,0.06],rings:[0.72,0.72,0.12]};
   const sizes=[]; for(let i=0;i<N;i++) sizes.push(logRand(P.sizeMin,P.sizeRange)); sizes.sort((a,b)=>b-a);
   const smallCut=P.sizeMin*Math.pow(P.sizeRange,0.45);
   const caps=[];
@@ -894,16 +933,17 @@ function build(){
     }
   }
   }
-  let id=0;
+  let id=0; const GMAP={};
   for(const t of Object.keys(per)){ for(const gh of [false,true]){
     const arr=per[t].filter(o=>!!o.ghost===gh); if(!arr.length) continue;
     const g=GEO[t].clone(); const w=WIRE[t].clone();
     const col=new Float32Array(arr.length*3), ids=new Float32Array(arr.length);
-    arr.forEach((o,i)=>{ col.set([o.c.r,o.c.g,o.c.b],i*3); ids[i]=id++; });
+    arr.forEach((o,i)=>{ col.set([o.c.r,o.c.g,o.c.b],i*3); if(o.gid){ if(!(o.gid in GMAP)) GMAP[o.gid]=id++; ids[i]=GMAP[o.gid]; } else ids[i]=id++; });
     for(const gg of [g,w]){ gg.setAttribute('aCol',new THREE.InstancedBufferAttribute(col,3)); gg.setAttribute('aId',new THREE.InstancedBufferAttribute(ids,1)); }
     const mesh=new THREE.InstancedMesh(g,colorMat,arr.length);
     arr.forEach((o,i)=>{ mesh.setMatrixAt(i,o.m); });
     mesh.frustumCulled=false;
+    if(t==='latt') mesh.userData.latt=true;
     scene.add(mesh); meshes.push(mesh);
     // instanced lines via InstancedBufferGeometry
     const ig=new THREE.InstancedBufferGeometry(); ig.setAttribute('position',w.getAttribute('position'));
@@ -914,7 +954,7 @@ function build(){
       const eg=new THREE.InstancedBufferGeometry(); eg.setAttribute('position',EDGE[t].getAttribute('position'));
       eg.setAttribute('instanceMatrix',new THREE.InstancedBufferAttribute(im.slice(),16)); eg.instanceCount=arr.length;
       const E=new THREE.LineSegments(eg,wireMat); E.frustumCulled=false; E.visible=false; scene.add(E); ghostLines.push(E); ghostLines.push(L);
-    } else wires.push(L);
+    } else if((t==='latt' && P.latticeLight) || t==='road'){ scene.remove(L); } else wires.push(L);
   } }
   const cp=[]; for(let i=0;i<P.construction;i++){
     let a,b;
@@ -1026,8 +1066,9 @@ function renderPipeline(scale=1){
   for(const m of meshes){ m.material=colorMat; m.visible=true; } for(const l of wires) l.visible=false;
   scene.background=bg; renderer.setRenderTarget(rtColor); renderer.clear(); renderer.render(scene,camera);
   // id
-  for(const m of meshes) m.material=idMat; scene.background=new THREE.Color(0,0,0);
+  for(const m of meshes){ m.material=idMat; if(P.latticeLight && m.userData.latt) m.visible=false; } scene.background=new THREE.Color(0,0,0);
   renderer.setRenderTarget(rtId); renderer.setClearColor(0x000000,1); renderer.clear(); renderer.render(scene,camera);
+  for(const m of meshes) m.visible=true;
   // wire (depth-tested against meshes)
   for(const m of meshes) m.material=depthOnlyMat; for(const l of wires) l.visible=true;
   renderer.setRenderTarget(rtWire); renderer.clear(); renderer.render(scene,camera);
@@ -1082,6 +1123,7 @@ fC.addColor(P,'line').name('line color').onChange(()=>needsRender=true);
 fC.addColor(P,'shade').name('shade / side color').onChange(()=>needsRender=true);
 for(let i=1;i<=6;i++) fC.addColor(P,'f'+i).name('fill '+i).onFinishChange(buildAll);
 fC.add(P,'toneSteps',2,5,1).name('tone steps').onChange(()=>needsRender=true);
+fC.add(P,'latticeLight').name('lighten lattice lines').onChange(()=>{ buildAll(); });
 const fL=gui.addFolder('Lines');
 fL.add(P,'silhouette',0,3,0.05).name('silhouette weight').onChange(()=>needsRender=true);
 fL.add(P,'depthFalloff',0,1,0.05).name('thinner with distance').onChange(()=>needsRender=true);
