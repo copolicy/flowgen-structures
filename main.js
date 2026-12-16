@@ -709,7 +709,7 @@ function genV2(types,fills){
     const top=o.floors[o.floors.length-1]; o.top=y;
     if(top){ const rc=top.rect; if(o.shape!=='circle') box(rc.x0,y-U*0.12,rc.z0,rc.x1,y,rc.z1,COL.struct); const c=rnd();
       if(c<0.35){ const r=Math.min(rc.x1-rc.x0,rc.z1-rc.z0)*R(0.2,0.35); put('spheres',V((rc.x0+rc.x1)/2,y+r,(rc.z0+rc.z1)/2),[r*2,r*2,r*2],1,pick(COL.accent)); }
-      else if(c<0.6){ const r=(rc.x1-rc.x0)*R(0.3,0.5); put('rings',V((rc.x0+rc.x1)/2,y+r*0.9,(rc.z0+rc.z1)/2),[r*2,U*0.15,r*2],rnd()<0.5?0:2,pick(COL.accent),{noBox:true}); }
+      else if(c<0.6){ const r=(rc.x1-rc.x0)*R(0.18,0.3); put("rings",V((rc.x0+rc.x1)/2,y+r*0.9,(rc.z0+rc.z1)/2),[r*2,U*0.15,r*2],rnd()<0.5?0:2,pick(COL.accent),{noBox:true}); }
       else if(c<0.8){ const s=U*R(0.5,0.9); let yy=y; for(let k=0;k<3+Math.floor(rnd()*3);k++){ box((rc.x0+rc.x1)/2-s/2,yy,(rc.z0+rc.z1)/2-s/2,(rc.x0+rc.x1)/2+s/2,yy+s*0.8,(rc.z0+rc.z1)/2+s/2,k%2?solidCol():pick(COL.accent)); yy+=s*0.85; } } }
   }
   // 4. connections (MST + loops) at shared levels
@@ -1051,7 +1051,7 @@ window.__P=P; window.__frameS=()=>frameScene(); window.__frame=()=>{window.__meg
 // ---------- loop ----------
 let needsRender=true;
 function tick(){ requestAnimationFrame(tick); if(controls.update()) needsRender=true; if(needsRender){ renderPipeline(1); needsRender=false; } }
-function heroView(){ const hi=window.__heroInfo; if(!hi) return; camera.position.set(hi.ext*0.12, hi.minY+hi.ext*0.04, hi.ext*0.7); controls.target.set(0, hi.minY+hi.ext*0.42, 0); controls.update(); needsRender=true; }
+function heroView(){ const hi=window.__heroInfo; if(!hi) return; camera.position.set(hi.ext*0.35, hi.minY+hi.ext*0.03, hi.ext*1.25); controls.target.set(0, hi.minY+hi.ext*0.5, 0); controls.update(); needsRender=true; }
 window.__hero=()=>heroView();
 function frameScene(){ if(P.layout==='Kit' && window.__kitCam){ camera.fov=P.kFov; camera.updateProjectionMatrix(); camera.position.copy(window.__kitCam.pos); controls.target.copy(window.__kitCam.target); controls.update(); needsRender=true; return; } const B=window.__boxes||[]; if(!B.length) return; const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9]; for(const b of B) for(let i=0;i<3;i++){mn[i]=Math.min(mn[i],b.min[i]);mx[i]=Math.max(mx[i],b.max[i]);}
   const c=new THREE.Vector3((mn[0]+mx[0])/2,(mn[1]+mx[1])/2,(mn[2]+mx[2])/2); const r=Math.hypot(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])/2;
